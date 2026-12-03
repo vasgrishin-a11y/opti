@@ -673,10 +673,10 @@ canvas[role="img"]{outline:none}
           </div>
           <div class="full">
             <label for="pgBackend">Дополнительно: адрес backend (если дашборд открыт не через него)</label>
-            <input id="pgBackend" type="text" placeholder="пусто — запросы на тот же адрес, где открыт дашборд (npm start); локально подставится http://localhost:3000" autocomplete="off" spellcheck="false">
+            <input id="pgBackend" type="text" placeholder="пусто — запросы на тот же адрес, где открыт дашборд (npm start); по умолчанию подставляется http://127.0.0.1:3000" autocomplete="off" spellcheck="false">
           </div>
         </div>
-        <div class="pg-hint">Достаточно ввести пароль — хост, порт, база и логин уже подставлены. Поле «адрес backend» нужно, только если дашборд открыт не через <code>npm start</code> (двойной клик по файлу, Live Server, другой хостинг): укажите, где запущен backend — локально (<code>file://</code>, <code>localhost</code>) подставится <code>http://localhost:3000</code>, на прочих хостингах поле оставляют пустым. Вход запоминается в этом браузере на 4 часа: повторное подключение — из другой вкладки или после перезагрузки страницы — пройдёт без ввода пароля. Кнопка «Закрыть автосессию» стирает сохранённый пароль досрочно.</div>
+        <div class="pg-hint">Достаточно ввести пароль — хост, порт, база, логин и адрес backend уже подставлены. Поле «адрес backend» можно изменить, если дашборд открыт не через <code>npm start</code> (двойной клик по файлу, Live Server, другой хостинг): по умолчанию подставляется <code>http://127.0.0.1:3000</code>. Вход запоминается в этом браузере на 4 часа: повторное подключение — из другой вкладки или после перезагрузки страницы — пройдёт без ввода пароля. Кнопка «Закрыть автосессию» стирает сохранённый пароль досрочно.</div>
         <div class="pg-hint" id="pgAutoHint" style="display:none"></div>
         <div class="pg-err" id="pgErr1" role="alert"></div>
         <div class="pg-foot"><button class="btn" id="pgLogout" type="button" hidden title="Стереть сохранённый пароль и выйти из БД во всех вкладках">Закрыть автосессию</button><button class="btn p" id="pgConnect" type="button">Подключиться</button></div>
@@ -3434,8 +3434,9 @@ const bPrint=$('#bPrint');if(bPrint)bPrint.onclick=()=>window.print();
    обфускации (защита от случайного подглядывания, НЕ шифрование) и стирается
    кнопкой «Закрыть автосессию», по истечении TTL или при ответе 401. */
 /* Эталонное предзаполнение формы подключения (шаг 1): одна и та же на любой
-   машине и в любой вкладке. Логин тоже предзаполнен; пароль в коде не хранится. */
-const PG_DEFAULTS={host:'127.0.0.1',port:25432,database:'pgs_app_data_db',user:'vasily_admin',ssl:'off'};
+   машине и в любой вкладке. Логин тоже предзаполнен; пароль в коде не хранится
+   и не подставляется — поле пароля всегда начинается пустым. */
+const PG_DEFAULTS={host:'172.29.0.10',port:5432,database:'pgs_app_data_db',user:'vasily_admin',ssl:'off',backend:'http://127.0.0.1:3000'};
 const PG={conn:null,schemas:[],selS:new Set(),runs:[],selR:new Set(),step:1,busy:false,cols:null,sample:null};
 const PG_LS='snp_opt_pg';
 /* Поля мэппинга: run/param/value обязательны, ds/cfg — нет (без них прогон
@@ -3609,17 +3610,18 @@ function pgOpen(){
   const stored=pgStoredSession();
   if(!stored)pgDropStoredCreds(); // протухший секрет не храним
   /* Поля подключения всегда предзаполняются эталонными значениями PG_DEFAULTS
-     (хост, порт, база, логин, SSL) — форма у всех выглядит одинаково. Сохранённые
-     в localStorage не-секретные значения (например, оставшиеся от старого боевого
-     хоста или разового эксперимента) предзаполнение не подменяют. Живая
-     автосессия восстанавливает параметры своего подключения. */
+     (хост, порт, база, логин, SSL, адрес backend) — форма у всех выглядит
+     одинаково. Пароль всегда начинается пустым (в коде он не хранится).
+     Сохранённые в localStorage не-секретные значения (например, оставшиеся от
+     старого боевого хоста или разового эксперимента) предзаполнение не подменяют.
+     Живая автосессия восстанавливает параметры своего подключения. */
   $('#pgHost').value=stored?stored.host:PG_DEFAULTS.host;
   $('#pgPort').value=stored?stored.port:PG_DEFAULTS.port;
   $('#pgDb').value=stored?stored.database:PG_DEFAULTS.database;
   $('#pgUser').value=stored?stored.user:PG_DEFAULTS.user;
   $('#pgPass').value=stored?stored.password:'';
   $('#pgSsl').value=stored?stored.ssl:PG_DEFAULTS.ssl;
-  $('#pgBackend').value=stored?(stored.backend||pgDefaultBackend()):pgDefaultBackend();
+  $('#pgBackend').value=stored?(stored.backend||PG_DEFAULTS.backend):PG_DEFAULTS.backend;
   const s=pgSaved(); // из хранилища берём только мэппинг столбцов
   PG.cols=stored?stored.cols:((s.cols&&typeof s.cols==='object')?s.cols:null); // мэппинг из прошлой сессии
   m.hidden=false;pgSetStep(1);

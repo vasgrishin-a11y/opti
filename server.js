@@ -22,8 +22,8 @@ const express = require('express');
 const { Client } = require('pg');
 
 const PG_DEFAULTS = {
-  host: '127.0.0.1',
-  port: 25432,
+  host: '172.29.0.10',
+  port: 5432,
   database: 'pgs_app_data_db'
 };
 const TABLE_NAME = 'optimizer_status';
