@@ -214,17 +214,17 @@ function setCheck(dom, el, checked) {
   ok(q(doc, '#runbar').textContent.includes('Прогон 19'), 'demo run shown');
   ok(q(doc, '#bPg') !== null, 'PG button exists');
 
-  console.log('2. Модалка: defaults, только логин+пароль');
+  console.log('2. Модалка: defaults — хост, порт, база, логин, SSL, backend; пароль вводится вручную');
   q(doc, '#bPg').click();
   ok(q(doc, '#pgModal').hidden === false, 'modal opened');
   ok(q(doc, '#pgStep1').hidden === false, 'step 1 visible');
-  ok(q(doc, '#pgHost').value === '127.0.0.1', 'host prefilled');
-  ok(q(doc, '#pgPort').value === '25432', 'port prefilled');
+  ok(q(doc, '#pgHost').value === '172.29.0.10', 'host prefilled');
+  ok(q(doc, '#pgPort').value === '5432', 'port prefilled');
   ok(q(doc, '#pgDb').value === 'pgs_app_data_db', 'database prefilled');
   ok(q(doc, '#pgUser').value === 'vasily_admin', 'login prefilled');
   ok(q(doc, '#pgSsl').value === 'off', 'SSL mode «Без SSL» prefilled');
   ok(q(doc, '#pgPass').value === '', 'password empty');
-  ok(q(doc, '#pgBackend').value === 'http://localhost:3000', 'backend prefilled http://localhost:3000 on localhost origin');
+  ok(q(doc, '#pgBackend').value === 'http://127.0.0.1:3000', 'backend prefilled http://127.0.0.1:3000 on localhost origin');
 
   console.log('3. Подключение → мультивыбор схем');
   q(doc, '#pgUser').value = 'analyst';
@@ -392,14 +392,14 @@ function setCheck(dom, el, checked) {
     d5.window.close();
   }
 
-  console.log('11. file:// — поле backend автоматически заполнено http://localhost:3000');
+  console.log('11. file:// — поле backend заполнено эталонным http://127.0.0.1:3000');
   {
     const m6 = {};
     const d6 = makeDom(apiFetch(m6, []), 'file:///C:/work/index.html');
     const doc6 = d6.window.document;
     await waitFor(d6, d => q(d, '#runSel'), 'boot 6');
     q(doc6, '#bPg').click();
-    ok(q(doc6, '#pgBackend').value === 'http://localhost:3000', 'file:// prefills http://localhost:3000');
+    ok(q(doc6, '#pgBackend').value === 'http://127.0.0.1:3000', 'file:// prefills http://127.0.0.1:3000');
     d6.window.close();
   }
 
@@ -734,7 +734,7 @@ function setCheck(dom, el, checked) {
     d20.window.close();
   }
 
-  console.log('21. Предзаполнение всегда эталонное: сохранённые поля не подменяют его; чужой origin — пустой backend');
+  console.log('21. Предзаполнение всегда эталонное: сохранённые поля не подменяют его');
   {
     // сохранённые не-секретные поля (без живой автосессии) не попадают в форму
     const d21 = makeDom(apiFetch({}, []));
@@ -746,21 +746,22 @@ function setCheck(dom, el, checked) {
     }));
     q(doc21, '#bPg').click();
     await new Promise(r => setTimeout(r, 50));
-    ok(q(doc21, '#pgHost').value === '127.0.0.1', 'сохранённый хост не подменил эталон');
-    ok(q(doc21, '#pgPort').value === '25432', 'сохранённый порт не подменил эталон');
+    ok(q(doc21, '#pgHost').value === '172.29.0.10', 'сохранённый хост не подменил эталон');
+    ok(q(doc21, '#pgPort').value === '5432', 'сохранённый порт не подменил эталон');
     ok(q(doc21, '#pgDb').value === 'pgs_app_data_db', 'сохранённая база не подменила эталон');
     ok(q(doc21, '#pgUser').value === 'vasily_admin', 'сохранённый логин не подменил эталон');
     ok(q(doc21, '#pgSsl').value === 'off', 'сохранённый SSL-режим не подменил эталон');
+    ok(q(doc21, '#pgPass').value === '', 'пароль не подставлен (в коде не хранится)');
     d21.window.close();
   }
   {
-    // дашборд открыт с нелокального origin → backend пуст (запросы на тот же origin)
+    // дашборд открыт с нелокального origin — backend всё равно заполнен эталонным адресом
     const d22 = makeDom(apiFetch({}, []), 'http://192.168.10.20:3000/');
     const doc22 = d22.window.document;
     await waitFor(d22, d => q(d, '#runSel'), 'boot 22');
     q(doc22, '#bPg').click();
-    ok(q(doc22, '#pgBackend').value === '', 'нелокальный origin: backend пуст (same origin)');
-    ok(q(doc22, '#pgHost').value === '127.0.0.1', 'нелокальный origin: хост всё равно эталонный');
+    ok(q(doc22, '#pgBackend').value === 'http://127.0.0.1:3000', 'нелокальный origin: backend заполнен эталонным адресом');
+    ok(q(doc22, '#pgHost').value === '172.29.0.10', 'нелокальный origin: хост всё равно эталонный');
     d22.window.close();
   }
 
