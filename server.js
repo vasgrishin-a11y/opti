@@ -28,7 +28,7 @@ const PG_DEFAULTS = {
 };
 const TABLE_NAME = 'optimizer_status';
 const MAX_ROWS = 300000; // жёсткий лимит строк в одном ответе /api/pg/load
-const MAX_SCHEMAS = 64;
+const MAX_SCHEMAS = 512;
 const MAX_RUNS = 2000;
 const MAX_SELECTION = 2000;
 const CHUNK = 500; // прогонов в одном SQL-запросе (по 3 параметра на прогон)
