@@ -225,6 +225,32 @@ const CONN = { host: 'h', port: 5432, database: 'd', user: 'u', password: 'p', s
     }
   }
 
+  console.log('6b. Диагностика лимита схем и схема за пределами 64');
+  {
+    const names = Array.from({ length: 65 }, (_, i) => `public_${4000 + i}`).concat('public_5006');
+    const fake = makeFake(text => {
+      if (text.includes('information_schema.tables')) return { rows: names.map(s => ({ s, t: 'optimizer_status' })) };
+      if (text.includes('information_schema.columns')) return { rows: COLS_EN.map(c => ({ c })) };
+      if (text.includes('COUNT(*)::int AS n')) return { rows: [{ n: 0 }] };
+      throw new Error('Unexpected SQL: ' + text);
+    });
+    for (const limit of [64, 100]) {
+      const { srv, base } = await listen(createApp({ connect: fake.connect, maxSchemas: limit }));
+      try {
+        const { status, data } = await post(base, '/api/pg/schemas', CONN);
+        eq(status, 200, 'schema discovery succeeds');
+        eq([data.totalFound, data.returned, data.maxSchemas, data.truncated],
+          [66, Math.min(66, limit), limit, limit < 66], 'discovery metadata reflects limit');
+        eq(data.schemas.some(s => s.schema === 'public_5006'), limit > 64, 'public_5006 respects limit');
+        if (limit > 64) ok(data.schemas.find(s => s.schema === 'public_5006').rows === 0, 'empty table is listed');
+        const health = await (await fetch(base + '/api/health')).json();
+        eq(health.maxSchemas, limit, 'health shows actual limit');
+        const rejected = await post(base, '/api/pg/runs', { ...CONN, schemas: Array(limit + 1).fill('public') });
+        eq(rejected.status, 400, 'selection uses the same configured limit');
+      } finally { srv.close(); }
+    }
+  }
+
   console.log('7. POST /api/pg/schemas — ошибка авторизации → 401');
   {
     const fake = standardFake();

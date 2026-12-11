@@ -683,6 +683,7 @@ canvas[role="img"]{outline:none}
       </section>
       <section id="pgStep2" aria-label="Выбор схем" hidden>
         <p class="pg-info" id="pgSchemasInfo"></p>
+        <p class="pg-hint" id="pgSchemasDiagnostics" role="status"></p>
         <details class="pg-map" id="pgMap">
           <summary>Мэппинг столбцов <span class="pg-map-state" id="pgMapState"></span></summary>
           <div class="pg-map-body">
@@ -697,6 +698,7 @@ canvas[role="img"]{outline:none}
         </details>
         <div class="pg-tools">
           <input class="dt-q" id="pgSchemaQ" type="text" placeholder="Поиск схемы…" aria-label="Поиск схемы">
+          <button class="dt-btn" id="pgSchemasRefresh" type="button">Обновить схемы</button>
           <button class="dt-btn" id="pgSchemasAll" type="button">Выбрать все</button>
           <button class="dt-btn" id="pgSchemasNone" type="button">Снять все</button>
         </div>
@@ -3437,7 +3439,7 @@ const bPrint=$('#bPrint');if(bPrint)bPrint.onclick=()=>window.print();
    машине и в любой вкладке. Логин тоже предзаполнен; пароль в коде не хранится
    и не подставляется — поле пароля всегда начинается пустым. */
 const PG_DEFAULTS={host:'172.29.0.10',port:5432,database:'pgs_app_data_db',user:'vasily_admin',ssl:'off',backend:'http://127.0.0.1:3000'};
-const PG={conn:null,schemas:[],selS:new Set(),runs:[],selR:new Set(),step:1,busy:false,cols:null,sample:null};
+const PG={conn:null,schemas:[],schemasMeta:null,selS:new Set(),runs:[],selR:new Set(),step:1,busy:false,cols:null,sample:null};
 const PG_LS='snp_opt_pg';
 /* Поля мэппинга: run/param/value обязательны, ds/cfg — нет (без них прогон
    опознаётся одним runid). Держим синхронно с COL_* в server.js. */
@@ -3509,7 +3511,7 @@ function pgDropStoredCreds(){
 }
 /* Полный выход: память + хранилище → шаг 1 с пустым паролем. */
 function pgLogout(silent){
-  PG.conn=null;PG.schemas=[];PG.selS=new Set();PG.runs=[];PG.selR=new Set();PG.sample=null;
+  PG.conn=null;PG.schemas=[];PG.schemasMeta=null;PG.selS=new Set();PG.runs=[];PG.selR=new Set();PG.sample=null;
   pgDropStoredCreds();
   const p=$('#pgPass');if(p)p.value='';
   if(!silent){pgSetStep(1);toast('Автосессия закрыта: пароль стёрт из браузера.','ok',3500)}
@@ -3655,7 +3657,9 @@ async function pgAutoResume(stored){
   }
 }
 /* Общий финал шага 1 (ручной вход и автовход): схемы → выбор → шаг 2. */
-function pgEnterSchemas(data){
+function pgEnterSchemas(data, preserveSelection=false){
+  const previous=PG.selS;
+  PG.schemasMeta=(typeof data.totalFound==='number' && typeof data.maxSchemas==='number' && typeof data.truncated==='boolean')?{totalFound:data.totalFound,maxSchemas:data.maxSchemas,truncated:data.truncated}:null;
   PG.schemas=(data.schemas||[]).slice().sort((a,b)=>String(a.schema).localeCompare(String(b.schema),'ru'));
   PG.sample=null;
   const m=$('#pgMap');if(m)delete m.dataset.forced;
@@ -3665,9 +3669,25 @@ function pgEnterSchemas(data){
     const all=new Set(pgAllColumns().map(c=>c.toLowerCase()));
     if(!Object.values(PG.cols).every(v=>!v||all.has(String(v).toLowerCase())))PG.cols=null;
   }
-  PG.selS=new Set(PG.schemas.filter(s=>pgSchemaUsable(s)).map(s=>s.schema));
+  PG.selS=new Set(PG.schemas.filter(s=>pgSchemaUsable(s)&&(!preserveSelection||previous.has(s.schema))).map(s=>s.schema));
   pgSetStep(2);
   return true;
+}
+async function pgRefreshSchemas(){
+  if(!PG.conn||PG.busy)return;
+  pgClearErrs();pgBusy(true,'Обновление списка схем…');
+  try{
+    const data=await pgApi('/api/pg/schemas',pgBody());
+    pgBusy(false,'');
+    if(!Array.isArray(data.schemas)||!data.schemas.length){pgRenderSchemas();pgShowErr(2,'Список схем пуст. Проверьте базу данных и права пользователя.');return}
+    PG.runs=[];PG.selR=new Set();
+    pgEnterSchemas(data,true);
+  }catch(e){
+    pgBusy(false,'');
+    if(e&&e.status===401)pgDropStoredCreds();
+    pgRenderSchemas();
+    pgShowErr(2,'Не удалось обновить схемы: '+(e.message||String(e)));
+  }
 }
 function pgClose(){const m=$('#pgModal');if(m)m.hidden=true}
 /* ── Шаг 1 → 2: подключение и список схем ── */
@@ -3805,6 +3825,10 @@ function pgRenderSchemas(){
   $('#pgSchemasInfo').textContent=okN
     ?`Таблица optimizer_status найдена в схемах: ${PG.schemas.length} (доступно: ${okN}). Отметьте нужные схемы — прогоны загрузятся из каждой отмеченной.`
     :`Таблица optimizer_status найдена в схемах: ${PG.schemas.length} (доступно: 0). Ничего отметить нельзя, потому что дашборд не видит в таблице столбцов с именем параметра и его значением — укажите их в блоке «Мэппинг столбцов» выше (раскрыт автоматически), и схемы станут доступными.`;
+  const meta=PG.schemasMeta;
+  $('#pgSchemasDiagnostics').textContent=meta
+    ? `PostgreSQL нашёл схем с optimizer_status: ${meta.totalFound}; лимит backend: ${meta.maxSchemas}.`+(meta.truncated?' Список обрезан лимитом. Увеличьте MAX_SCHEMAS и перезапустите backend.':' Список не обрезан лимитом.')
+    : 'Backend не сообщил лимит и число найденных схем. Возможно, запущена старая версия backend; проверьте его адрес и перезапустите.';
   const items=PG.schemas.filter(s=>!q||String(s.schema).toLowerCase().includes(q));
   list.innerHTML=items.map(s=>{
     const usable=pgSchemaUsable(s),on=PG.selS.has(s.schema)&&usable;
@@ -3952,6 +3976,7 @@ async function pgLoad(){
   $('#pgRunsAll').onclick=()=>{PG.runs.forEach(r=>PG.selR.add(pgRunKey(r)));pgRenderRuns()};
   $('#pgRunsNone').onclick=()=>{PG.selR.clear();pgRenderRuns()};
   $('#pgSchemaQ').oninput=pgRenderSchemas;
+  $('#pgSchemasRefresh').onclick=pgRefreshSchemas;
   $('#pgRunQ').oninput=pgRenderRuns;
   const bAuto=$('#pgMapAuto');
   if(bAuto)bAuto.onclick=()=>{PG.cols=null;const m=$('#pgMap');if(m)delete m.dataset.forced;
@@ -3967,7 +3992,7 @@ window.addEventListener('storage',e=>{
   try{had=!!(e.oldValue&&JSON.parse(e.oldValue).enc)}catch(_){}
   try{has=!!(e.newValue&&JSON.parse(e.newValue).enc)}catch(_){}
   if(had&&!has&&PG.conn){
-    PG.conn=null;PG.schemas=[];PG.selS=new Set();PG.runs=[];PG.selR=new Set();
+    PG.conn=null;PG.schemas=[];PG.schemasMeta=null;PG.selS=new Set();PG.runs=[];PG.selR=new Set();
     const m=$('#pgModal');
     if(m&&!m.hidden){const p=$('#pgPass');if(p)p.value='';pgSetStep(1)}
     else pgRenderAuto();

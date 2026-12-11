@@ -132,7 +132,9 @@ function apiFetch(mode, log) {
         ok: true,
         status: 200,
         json: async () => ({
+          ...(mode.schemaMeta || {}),
           schemas: [
+            ...(mode.newSchema ? [{ schema: 'public_5006', table: 'optimizer_status', columns: COLS, rows: 0, ok: true, error: null }] : []),
             { schema: 'public', table: 'optimizer_status', columns: COLS, rows: 120, ok: true, error: null },
             { schema: 'public_1', table: 'optimizer_status', columns: COLS, rows: 45, ok: true, error: null }
           ]
@@ -239,6 +241,25 @@ function setCheck(dom, el, checked) {
   ok(q(doc, '#pgToRuns').textContent.includes('(0)'), 'deselect all');
   q(doc, '#pgSchemasAll').click();
   ok(q(doc, '#pgToRuns').textContent.includes('(2)'), 'select all');
+  ok(q(doc, '#pgSchemasDiagnostics').textContent.includes('не сообщил'), 'old backend diagnostics');
+  mode.newSchema = true;
+  mode.schemaMeta = { totalFound: 70, maxSchemas: 64, truncated: true };
+  const beforeRefresh = log.filter(e => e.url.endsWith('/api/pg/schemas')).length;
+  q(doc, '#pgSchemasRefresh').click();
+  await waitFor(dom, d => q(d, '#pgSchemasList').textContent.includes('public_5006'), 'fresh schemas');
+  ok(log.filter(e => e.url.endsWith('/api/pg/schemas')).length === beforeRefresh + 1, 'refresh sends request');
+  ok(q(doc, '#pgSchemasDiagnostics').textContent.includes('обрезан лимитом'), 'truncation warning shown');
+  ok(q(doc, '#pgToRuns').textContent.includes('(2)'), 'refresh preserves previous selection');
+  mode.newSchema = false;
+  mode.schemaMeta = { totalFound: 2, maxSchemas: 512, truncated: false };
+  q(doc, '#pgSchemasRefresh').click();
+  await waitFor(dom, d => !q(d, '#pgSchemasList').textContent.includes('public_5006'), 'schema refresh completed');
+  ok(q(doc, '#pgSchemasDiagnostics').textContent.includes('не обрезан'), 'no truncation shown');
+  mode.down = true;
+  q(doc, '#pgSchemasRefresh').click();
+  await waitFor(dom, d => q(d, '#pgErr2').classList.contains('show'), 'refresh error');
+  ok(q(doc, '#pgSchemasList').textContent.includes('public_1'), 'refresh failure preserves list');
+  mode.down = false;
   // фильтр схем
   q(doc, '#pgSchemaQ').value = 'public_1';
   q(doc, '#pgSchemaQ').dispatchEvent(new dom.window.Event('input', { bubbles: true }));

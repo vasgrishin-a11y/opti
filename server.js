@@ -28,7 +28,12 @@ const PG_DEFAULTS = {
 };
 const TABLE_NAME = 'optimizer_status';
 const MAX_ROWS = 300000; // жёсткий лимит строк в одном ответе /api/pg/load
-const MAX_SCHEMAS = 512;
+// Единый лимит выдачи и выбора схем; изменение требует перезапуска Node.
+function parseMaxSchemas(v) {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= 10000 ? n : 512;
+}
+const MAX_SCHEMAS = parseMaxSchemas(process.env.MAX_SCHEMAS);
 const MAX_RUNS = 2000;
 const MAX_SELECTION = 2000;
 const CHUNK = 500; // прогонов в одном SQL-запросе (по 3 параметра на прогон)
@@ -76,9 +81,9 @@ function normalizeConn(body) {
   }
   return { host, port, database, user, password, ssl };
 }
-function normalizeSchemas(v) {
+function normalizeSchemas(v, maxSchemas = MAX_SCHEMAS) {
   if (!Array.isArray(v) || !v.length) throw new HttpError(400, 'Выберите хотя бы одну схему.');
-  if (v.length > MAX_SCHEMAS) throw new HttpError(400, `Слишком много схем (максимум ${MAX_SCHEMAS}).`);
+  if (v.length > maxSchemas) throw new HttpError(400, `Слишком много схем (максимум ${maxSchemas}).`);
   return v.map((s, i) => {
     const o = typeof s === 'string' ? { schema: s } : (s || {});
     const schema = reqStr(o.schema, `Схема #${i + 1}`);
@@ -368,6 +373,11 @@ async function discoverColumns(db, spec, override) {
 /* ── Приложение ── */
 function createApp(deps) {
   const connect = (deps && deps.connect) || defaultConnect;
+  /* deps.maxSchemas — переопределение лимита (для тестов); в проде всегда
+     берётся MAX_SCHEMAS из env. */
+  const maxSchemas = (deps && Number.isInteger(deps.maxSchemas) && deps.maxSchemas >= 1)
+    ? deps.maxSchemas
+    : MAX_SCHEMAS;
   const app = express();
   /* CORS: дашборд может обращаться к backend с чужого origins (file://, Live
      Server, другой хостинг), поэтому разрешаем произвольный Origin. Куки/
@@ -385,7 +395,7 @@ function createApp(deps) {
   });
   app.use(express.json({ limit: '1mb' }));
 
-  app.get('/api/health', (req, res) => res.json({ ok: true, time: new Date().toISOString() }));
+  app.get('/api/health', (req, res) => res.json({ ok: true, time: new Date().toISOString(), maxSchemas }));
   app.get('/api/pg/defaults', (req, res) => res.json({ ...PG_DEFAULTS }));
 
   /** Схемы, в которых есть таблица optimizer_status. */
@@ -420,7 +430,7 @@ function createApp(deps) {
            здесь — схема считается доступной, если он к ней подходит. */
         const override = normalizeColumns((req.body || {}).columns, 'columns');
         const schemas = [];
-        for (const f of found.slice(0, MAX_SCHEMAS)) {
+        for (const f of found.slice(0, maxSchemas)) {
           let columns = [];
           let rows = null;
           let error = null;
@@ -453,7 +463,16 @@ function createApp(deps) {
             mapped
           });
         }
-        res.json({ schemas, columnKeys: COL_KEYS, requiredColumnKeys: COL_REQUIRED, columnLabels: COL_LABELS });
+        res.json({
+          schemas,
+          totalFound: found.length,
+          returned: schemas.length,
+          truncated: found.length > schemas.length,
+          maxSchemas,
+          columnKeys: COL_KEYS,
+          requiredColumnKeys: COL_REQUIRED,
+          columnLabels: COL_LABELS
+        });
       } finally {
         await db.close();
       }
@@ -466,7 +485,7 @@ function createApp(deps) {
   app.post('/api/pg/runs', async (req, res, next) => {
     try {
       const conn = normalizeConn(req.body || {});
-      const specs = normalizeSchemas((req.body || {}).schemas);
+      const specs = normalizeSchemas((req.body || {}).schemas, maxSchemas);
       const override = normalizeColumns((req.body || {}).columns, 'columns');
       let db;
       try {
@@ -613,7 +632,7 @@ function createApp(deps) {
   app.post('/api/pg/columns', async (req, res, next) => {
     try {
       const conn = normalizeConn(req.body || {});
-      const specs = normalizeSchemas((req.body || {}).schemas);
+      const specs = normalizeSchemas((req.body || {}).schemas, maxSchemas);
       const spec = specs[0];
       let db;
       try {
@@ -673,6 +692,7 @@ if (require.main === module) {
   createApp().listen(PORT, HOST, () => {
     console.log(`SNP Optimizer Insight → http://${HOST}:${PORT}`);
     console.log(`Postgres по умолчанию: ${PG_DEFAULTS.host}:${PG_DEFAULTS.port} / ${PG_DEFAULTS.database}`);
+    console.log(`Лимит схем MAX_SCHEMAS=${MAX_SCHEMAS} (env MAX_SCHEMAS; правка server.js без перезапуска не действует)`);
   });
 }
 
